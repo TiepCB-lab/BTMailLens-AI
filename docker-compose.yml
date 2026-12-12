@@ -1,0 +1,85 @@
+name: btmaillens-ai
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: btmaillens_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-btmaillens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-btmaillens_dev_local}
+      POSTGRES_DB: ${POSTGRES_DB:-btmaillens}
+      TZ: ${APP_TIMEZONE:-Asia/Ho_Chi_Minh}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5435}:5432"
+    volumes:
+      - btmaillens_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/01-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-btmaillens} -d $${POSTGRES_DB:-btmaillens}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  backend:
+    build:
+      context: ./backend
+    container_name: btmaillens_backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ""
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      WORKER_ENABLED: "true"
+    command: ["sh", "-c", "/app/.venv/bin/alembic upgrade head && exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8088 --no-access-log"]
+    ports:
+      - "127.0.0.1:${APP_PORT:-8088}:8088"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: btmaillens_frontend
+    restart: unless-stopped
+    environment:
+      BTMAILLENS_API_PROXY: http://backend:8088
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5178}:5178"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:1.98.2
+    container_name: btmaillens_n8n
+    restart: unless-stopped
+    environment:
+      N8N_HOST: 127.0.0.1
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      GENERIC_TIMEZONE: ${APP_TIMEZONE:-Asia/Ho_Chi_Minh}
+      TZ: ${APP_TIMEZONE:-Asia/Ho_Chi_Minh}
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      BTMAILLENS_API_URL: http://host.docker.internal:${APP_PORT:-8088}
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - btmaillens_n8ndata:/home/node/.n8n
+
+volumes:
+  btmaillens_pgdata:
+  btmaillens_n8ndata:

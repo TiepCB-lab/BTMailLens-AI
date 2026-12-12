@@ -1,0 +1,86 @@
+name: btmaillens-fixture
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: btmaillens_fixture
+      POSTGRES_PASSWORD: fixture-postgres-password
+      POSTGRES_DB: btmaillens_fixture_test
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "127.0.0.1:55438:5432"
+    volumes:
+      - fixture_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U btmaillens_fixture -d btmaillens_fixture_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    image: btmaillens-ai-backend:latest
+    environment:
+      APP_ENV: test
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: btmaillens_fixture
+      POSTGRES_PASSWORD: fixture-postgres-password
+      POSTGRES_DB: btmaillens_fixture_test
+      SESSION_SECRET_KEY: fixture-session-secret-for-local-tests-only
+      INTERNAL_SERVICE_TOKEN: fixture-internal-token-for-local-tests-only
+      TOKEN_ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      BOOTSTRAP_LOCAL_SESSION_ENABLED: "true"
+      FRONTEND_ORIGIN: http://127.0.0.1:15179
+      LLM_PROVIDER: local
+      SYNC_SOURCE_DEFAULT: fixtures
+      WORKER_ENABLED: "true"
+    command: ["sh", "-c", "/app/.venv/bin/alembic upgrade head && exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8088 --no-access-log"]
+    ports:
+      - "127.0.0.1:18090:8088"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+    image: btmaillens-ai-frontend:latest
+    environment:
+      BTMAILLENS_API_PROXY: http://backend:8088
+    ports:
+      - "127.0.0.1:15179:5178"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:1.98.2
+    environment:
+      N8N_HOST: 127.0.0.1
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      GENERIC_TIMEZONE: Asia/Ho_Chi_Minh
+      TZ: Asia/Ho_Chi_Minh
+      BTMAILLENS_API_URL: http://backend:8088
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+    ports:
+      - "127.0.0.1:15682:5678"
+    volumes:
+      - fixture_n8ndata:/home/node/.n8n
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  fixture_pgdata:
+  fixture_n8ndata:
